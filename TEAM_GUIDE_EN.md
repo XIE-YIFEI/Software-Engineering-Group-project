@@ -382,7 +382,7 @@ uncalibrated camera never outputs km/h.
 | `LANE_CHANGE` | the smoothed lane changes within one carriageway group (not reported for motorcycles: they filter along lane lines in queued traffic, so "lane" has no meaning for them) | info (blue) |
 | `SOLID_LINE` | the smoothed point crosses a solid line and stays on the other side (changing lanes across a solid line, cutting through the hatched area) | violation (red) |
 | `WRONG_WAY` | inside one lane, moves ≥ 0.8 box heights against the lane's direction within 1 s | violation (red) |
-| `STOPPED` | stands still in a lane for 5 s while other vehicles in the same direction are moving; **standing in a queue does not count**, and lay-bys / shoulders are not lanes | hazard (orange) |
+| `STOPPED` | stands still in a lane for 5 consecutive seconds while other vehicles in the same direction are moving. Queuing and gaps in observation reset the timer. | hazard (orange) |
 | `SPEEDING` | needs calibration; the lower end of the 95% speed interval is above the limit | violation (red) |
 | `TAILGATING` | needs calibration; time headway at the count line < 0.8 s in the same lane, follower ≥ 50 km/h (motorcycles take no part; a front-to-front gap < 4 m counts as side by side) | violation (red) |
 

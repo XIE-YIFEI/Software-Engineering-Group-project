@@ -8,9 +8,9 @@ Rules, easiest first (each is unit-tested on synthetic trajectories in alpr/test
   and stays there (a lane change across a solid line, or cutting across an edge line / hatched area).
 * WRONG_WAY (violation): the vehicle moves against its lane's direction of travel by at least
   ``wrong_way_min_disp`` box heights within ``wrong_way_sec``.
-* STOPPED (hazard): the vehicle stands still in a lane for ``stopped_sec`` while the rest of its
-  carriageway is moving. Standing still in a queue (the carriageway is slow too) is congestion, not
-  an event; anything outside the lane polygons (lay-bys, shoulders) is never "on the carriageway".
+* STOPPED (hazard): the vehicle is continuously observed standing still in a lane for ``stopped_sec``
+  while the rest of its carriageway is moving. Queuing interrupts the timer. Lay-bys and shoulders
+  are outside the lane polygons.
 * SPEEDING / TAILGATING (violation) need a calibration (alpr.lanes.Calibration). A speed is the slope
   of a straight-line fit of road position against time; it always carries an error bar and SPEEDING
   needs the *lower* end of the 95 % interval above the limit. Tailgating uses the time headway at the
@@ -294,20 +294,19 @@ class BehaviourMonitor:
             return None
         x, y = t.pts[-1][1], t.pts[-1][2]
         ln = self.map.lane_at((x, y))
-        if ln is None:                                          # lay-by, shoulder, median: not a lane
+        if ln is None or t.rel_speed > self.p.still_speed:
             t.stop_frames = 0
-            return None
-        if t.rel_speed > 2 * self.p.still_speed:
-            t.stop_frames = 0
-            return None
-        if t.rel_speed > self.p.still_speed:
             return None
         group = [o for k, o in self.tracks.items()
                  if k != tid and o.last_frame == frame and o.rel_speed is not None and o.vtype != "Motorcycle"
                  and (lambda l: l is not None and l.group == ln.group)(self.map.lane_at((o.pts[-1][1], o.pts[-1][2])))]
         flowing = (not group) or float(np.median([o.rel_speed for o in group])) >= self.p.moving_speed
-        if flowing:
-            t.stop_frames += 1
+        if not flowing:
+            t.stop_frames = 0
+            return None
+        if t.stop_frames and t.pts[-2][0] != frame - 1:
+            t.stop_frames = 0
+        t.stop_frames += 1
         if t.stop_frames >= self.p.stopped_sec * self.fps:
             t.fired.add(STOPPED)
             secs = t.stop_frames / self.fps

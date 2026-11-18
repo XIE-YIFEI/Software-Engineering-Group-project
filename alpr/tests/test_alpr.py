@@ -786,6 +786,29 @@ def test_stopped_in_lane_vs_queue_vs_lay_by():
     assert not [e for e in _drive(mon, {9: lambda f: (850, 600), **flowing}, 200) if e.code == STOPPED]
 
 
+def test_stopped_does_not_accumulate_across_queuing():
+    from alpr.behaviour import STOPPED
+
+    def peer_position(frame):
+        # A visible peer advances in two separate one-second bursts.
+        moving_frames = min(max(frame - 60, 0), 30) + min(max(frame - 150, 0), 30)
+        return 650, 250 + 4 * moving_frames
+
+    mon = _monitor(rules=(STOPPED,), stopped_sec=2.0)
+    events = _drive(mon, {1: lambda _: (550, 600), 2: peer_position}, 240)
+    assert not [e for e in events if e.track_id == 1]
+
+
+def test_stopped_does_not_accumulate_across_missing_frames():
+    from alpr.behaviour import STOPPED
+
+    def target_position(frame):
+        return (550, 600) if frame <= 75 or frame > 105 else None
+
+    mon = _monitor(rules=(STOPPED,), stopped_sec=2.0)
+    assert _drive(mon, {1: target_position}, 150) == []
+
+
 def test_calibrated_speed_has_an_error_bar_and_speeding_uses_its_lower_bound():
     from alpr.behaviour import SPEEDING
     from alpr.lanes import Calibration
