@@ -277,7 +277,7 @@ exclusive: a text that is not a plate gets that alert only, and no registry look
 | `code` | `severity` | Raised when (rule inputs) | Message form |
 | --- | --- | --- | --- |
 | `ILLEGAL_FORMAT` | medium | The confirmed text is not a legal Malaysian plate (the OCR's `OcrRead.valid`, else `plates.parse_plate`). No lookup follows. | `'<text>' is not a legal Malaysian plate format` |
-| `UNMATCHED` | medium | No registry record and, with `registry_misread_tolerance` (default on), no registered plate within one character; a near miss suppresses `UNMATCHED` as a likely OCR misread. There is no exact record for record-based checks; independent `DUPLICATE` checks still run. | `no registration record` |
+| `UNMATCHED` | medium | The valid observed plate has no exact record. A one-character near match remains a candidate for review. Record-based checks require an exact match, and independent `DUPLICATE` checks still run. | `no registration record` |
 | `EXPIRED` | medium | The record's road-tax expiry date is before the observation time (5.3). | `road tax expired 2026-03-31 (197 days ago)` |
 | `BLACKLIST` | high | The record's status is `blacklisted`. | the record's note, e.g. `SIMULATED: reported stolen`, else `plate is blacklisted` |
 | `TYPE_MISMATCH` | medium | The detector class (`vtype`, majority over the track) does not fit the registered body type (`BODY_TYPES`, tolerant on purpose); with `registry_check_colour` also the HSV colour estimate. | `registered Motorcycle, seen as Car`, plus `; registered red, looks white` with colour |
@@ -305,7 +305,7 @@ Example from the committed violations demo (fictitious X-series plates): a camer
 | `registry_path` | the SIMULATED registry file (5.4) | the profile / the web settings |
 | `video_start_time` | wall-clock time of video second 0. `EXPIRED` and the travel `DUPLICATE` compare against `video_start_time + start_sec + frame / fps`, and the dates in the messages come from it. It must be the same instant as the web's `clock_origin` (the worker passes `job.recorded_at` to both; `webapp/seed/cameras.yaml` does the same for the committed runs), otherwise `seen_at` in the web and the dates in the message disagree. | the profile / the worker |
 | `camera_name`, `camera_latlon` | the travel `DUPLICATE` and its message; the worker fills them from the camera row when its lat/lon are known | the profile / the worker |
-| `registry_misread_tolerance` | on (default): without an exact record, a one-character near match suppresses `UNMATCHED`; independent `DUPLICATE` checks still run | the profile |
+| `registry_misread_tolerance` | Legacy YAML key accepted for compatibility. Registry alerts always use exact lookup. | older profiles |
 | `registry_check_colour` | adds the colour comparison to `TYPE_MISMATCH` | the profile |
 
 ### 5.4 The SIMULATED registry, simulated events and real vehicles
@@ -315,7 +315,7 @@ Example from the committed violations demo (fictitious X-series plates): a camer
   or seen elsewhere, and a neutral placeholder (status ok, no dates, no body type, no colour) for every real plate
   hand-labelled in `alpr/gt`, so those placeholders do not trigger record-based violations. Uploads enable only
   `ILLEGAL_FORMAT` and `DUPLICATE`; these outputs may reflect misreads and are not findings about real vehicles.
-  Other profiles with `UNMATCHED` enabled can still flag an unknown real plate unless near-match tolerance applies.
+  Other profiles with `UNMATCHED` enabled can report an unrecognised plate or an OCR misread for review.
 - `registry` (top level, final report, when checks are on): `path`, `rules` (sorted), `disclaimer` (from the
   registry's metadata), `alerts` (count over camera rows) and `simulated_alerts`. The web stores `rules` and
   `disclaimer` per run (`runs.registry_rules`, `runs.registry_disclaimer`) for display.

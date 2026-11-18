@@ -185,8 +185,8 @@ python -m alpr.evaluate --pred outputs/malaysia_road_violations.plates.json --gt
 > `data/registry/demo_registry.db` 是脚本生成的演示库（SQLite，不进 git）。因为仓库是公开的：
 > - 虚构车辆的车牌**全部以 `X` 开头**（马来西亚没有任何州使用 X 字头），不会对应到真实车辆；
 > - 演示视频和数据集里人工标注过的**真实车牌**（`alpr/gt/` 里的 112 块）在库里只是**中性占位记录**：
->   状态 ok、没有路税日期、没有车型和颜色，任何规则都不可能对它们报警（单元测试
->   `test_demo_registry_never_flags_a_real_plate` 逐块检查）。
+>   状态 ok、没有路税日期、没有车型和颜色。单元测试
+>   `test_demo_registry_has_neutral_placeholders_for_labelled_plates` 逐块检查精确匹配结果。
 
 ```bash
 python -m alpr.registry --make-demo                        # 生成 / 重建模拟登记库（文件缺失时管线会自动生成）
@@ -199,7 +199,7 @@ python run_image.py --source photos/ --check               # 图片：加 --chec
 
 | 告警 | 含义 | 颜色 |
 |---|---|---|
-| `UNMATCHED` | 登记库里查不到这个车牌；如果和某个已登记车牌只差 1 个字符，视为 OCR 误读，不报警（`registry_misread_tolerance`） | 橙 |
+| `UNMATCHED` | 格式合法的 OCR 读数在模拟登记库中没有精确记录 | 橙 |
 | `EXPIRED` | 路税（road tax）在观测时间之前已过期 | 橙 |
 | `ILLEGAL_FORMAT` | 不是合法的马来西亚车牌格式（`plates.parse_plate` / `OcrRead.valid`） | 橙 |
 | `BLACKLIST` | 登记状态为黑名单（例如报失窃） | 红 |
@@ -211,13 +211,12 @@ python run_image.py --source photos/ --check               # 图片：加 --chec
   并显示在 CCTV 仪表盘上：车辆标签上方的红/橙徽章、车牌日志里的告警行（代码 + 说明）、顶部栏的 `ALERTS` 计数。
 - 画面中**同时出现、互不重叠**的两辆车不再被合并成一行日志（以前 10 秒内相近的车牌会被当成同一辆车合并）；
   车牌完全相同就是 `DUPLICATE`。
-- **误读容忍**：演示视频里 VCH 1587 曾被短暂确认成 VCR 1587、VN 1683 被确认成 VW 1683，如果直接查库就会对真实车辆报
-  `UNMATCHED`。所以和已登记车牌只差 1 个字符的读数当作误读处理（不报警，也不套用那条记录的其他规则）；模拟库里的
-  虚构车牌和所有真实车牌之间至少差 2 个字符，误读不会落到虚构记录上。
+- 相差一个字符的车牌可作为 OCR 复核线索。登记状态、黑名单、路税和车型检查以精确记录为准。
+  包含旧 `registry_misread_tolerance` 键的 YAML 仍可加载。
 - 车型匹配是宽松的：SUV / MPV / 皮卡 / 面包车常被检测成 truck，Car 和 Truck 都算符合；
   有意义的是"摩托车牌装在汽车上"这类不符。
 
-**演示中的模拟事件**：真实车辆不会被报警，所以演示 profile 用 `registry_sim_events` 在指定秒数往车牌日志里加入
+**演示中的模拟事件**：演示 profile 用 `registry_sim_events` 在指定秒数往车牌日志里加入
 4 条**虚构车牌**的模拟事件。它们在仪表盘上用紫色 `SIMULATED EVENT` 标注（画面里没有对应的车辆框），在 JSON 里
 单独放在 `simulated_events`，不混进摄像头的识别结果，也不影响 `alpr.evaluate` 的评测。
 
@@ -229,13 +228,12 @@ python run_image.py --source photos/ --check               # 图片：加 --chec
 | 124 s | XSD 4004 | DUPLICATE（17 分钟前在新山 Johor Bahru 出现过，相距约 290 km） |
 
 注意：
-- 在其他时间窗口（例如整段视频）运行时，`alpr/gt` 之外的真实车牌在模拟库里查不到，会显示 `UNMATCHED`——
-  这只表示"不在模拟库里"，**不代表车辆未登记**；错 2 个字符以上的 OCR 误读也会表现为 `UNMATCHED`。
-  这类输出不要公开发布。
+- `UNMATCHED` 表示模拟库中没有该 OCR 读数的精确记录。素材中未标注的车牌及 OCR 误读均可能出现这一告警，
+  应查看原图后再判断，不要公开发布涉及真实车辆的此类输出。
 - `video_start_time`（2026-10-14 08:00）和 `camera_latlon`（吉隆坡）是演示用的名义时间和坐标，
   用于路税到期和跨摄像头行驶时间的计算。
 - 配置项都在 `alpr/config.yaml` 的 `registry_*` 下：`registry_enabled`、`registry_path`、`registry_rules`
-  （可以关掉某条规则）、`registry_check_colour`、`registry_max_speed_kmh`、`registry_misread_tolerance`、
+  （可以关掉某条规则）、`registry_check_colour`、`registry_max_speed_kmh`、
   `registry_sim_events`。
 
 ## 5. 车道级车流与危险驾驶（Part 3，场景三：天桥固定机位）

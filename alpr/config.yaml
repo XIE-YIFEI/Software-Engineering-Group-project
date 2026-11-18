@@ -56,8 +56,6 @@ common:
   registry_rules: [UNMATCHED, EXPIRED, ILLEGAL_FORMAT, BLACKLIST, TYPE_MISMATCH, DUPLICATE]
   registry_check_colour: false       # TYPE_MISMATCH also compares a rough HSV body colour (off: lighting-sensitive)
   registry_max_speed_kmh: 250        # DUPLICATE: same plate at two cameras needing a faster trip = cloned plate
-  registry_misread_tolerance: true   # one character off a registered plate = probable OCR misread, no UNMATCHED
-                                     # (seen on the demo: VCH 1587 briefly confirmed as VCR 1587)
 
   # HUD: "lead" = AR card on the main target (dashcam); "dashboard" = CCTV layout with plate log
   hud_mode: lead

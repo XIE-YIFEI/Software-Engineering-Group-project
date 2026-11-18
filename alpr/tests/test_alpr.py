@@ -432,14 +432,13 @@ def test_registry_unmatched_and_illegal_format():
     assert _codes(chk.check("VJF1234", valid=False, when=NOW)) == [ILLEGAL_FORMAT]   # the OCR's verdict wins
 
 
-def test_one_character_off_a_registered_plate_is_a_misread_not_unmatched():
-    """Seen on the demo video: VCH 1587 was briefly confirmed as VCR 1587, VN 1683 as VW 1683."""
+def test_one_character_off_a_registered_plate_reports_unmatched():
+    """A nearby plate is a review clue. Registry rules use the exact reading."""
     reg = _registry()
     assert reg.near("WA1284B") == ["WA1234B"] and reg.near("WA123B") == ["WA1234B"] and reg.near("WXY1234") == []
     chk = PlateChecker(reg)
-    assert chk.check("WA1284B", when=NOW) == []                                 # probable misread
-    assert chk.check("BMW318", when=NOW, vtype="Car") == []                     # not blamed for BMW319's record
-    assert _codes(PlateChecker(reg, misread_tolerance=False).check("WA1284B", when=NOW)) == [UNMATCHED]
+    assert _codes(chk.check("WA1284B", when=NOW)) == [UNMATCHED]
+    assert _codes(chk.check("BMW318", when=NOW, vtype="Car")) == [UNMATCHED]     # BMW319's blacklist is separate
 
 
 def test_registry_expiry_uses_the_observation_time():
@@ -496,9 +495,8 @@ def test_colour_estimate_and_tolerant_colour_check():
     assert PlateChecker(_registry()).check("WA1234B", when=NOW, vtype="Car", colour="Red") == []   # off by default
 
 
-def test_demo_registry_never_flags_a_real_plate():
-    """The repo is public: every real plate in alpr/gt is a neutral placeholder no rule can flag, and
-    every fictitious record uses the X series (no state uses X)."""
+def test_demo_registry_has_neutral_placeholders_for_labelled_plates():
+    """Real plates in alpr/gt have neutral records. Fictitious records use the X series."""
     reg = build_demo_registry(":memory:")
     chk = PlateChecker(reg, check_colour=True, camera=("demo", *KL))
     plates = real_plates()
@@ -509,7 +507,7 @@ def test_demo_registry_never_flags_a_real_plate():
     fictitious = [r[0] for r in reg.db.execute("SELECT plate FROM vehicles WHERE simulated = 1")]
     assert len(fictitious) >= 300 and all(p.startswith("X") for p in fictitious)
     assert not any(edit_distance(f, p) <= 1 for f in fictitious for p in plates)   # a misread cannot hit one
-    assert chk.check("VCR1587", when=NOW, vtype="Car") == []                    # demo misread of VCH 1587
+    assert _codes(chk.check("VCR1587", when=NOW, vtype="Car")) == [UNMATCHED]    # demo misread of VCH 1587
     assert _codes(chk.check("XSB2002", when=NOW, vtype="Car")) == [BLACKLIST]
     assert _codes(chk.check("XSA1001", when=NOW, vtype="Car")) == [EXPIRED, TYPE_MISMATCH]
     assert _codes(chk.check("XSE5005", when=NOW, vtype="Car")) == [UNMATCHED]
@@ -1082,7 +1080,7 @@ def test_cloned_plate_is_flagged_on_both_vehicles_when_a_reading_settles_later()
     for idx in range(1, 10):
         p._update_log(1, a, real, idx, boxes)
         p._update_log(2, b, PlateResult("WA 1284 B", "WA1284B", 0.90, 6, CONFIRMED), idx, boxes)
-    assert [_codes(e.alerts) for e in p.log] == [[], []]
+    assert [_codes(e.alerts) for e in p.log] == [[], [UNMATCHED]]
     for idx in range(10, 14):                                           # A out of view
         p._update_log(2, b, PlateResult("WA 1234 B", "WA1234B", 0.97, 20, CONFIRMED), idx, {2: boxes[2]})
     assert [_codes(e.alerts) for e in p.log] == [[DUPLICATE], [DUPLICATE]]

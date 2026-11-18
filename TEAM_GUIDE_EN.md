@@ -228,8 +228,8 @@ still images (94.7%) are exactly as before, and no real vehicle raises an alert.
 > - fictitious vehicles' plates **all start with `X`** (no Malaysian state uses the X series), so they cannot match a
 >   real vehicle;
 > - the **real plates** hand-labelled in the demo videos and the dataset (the 112 plates in `alpr/gt/`) are only
->   **neutral placeholder records**: status ok, no road-tax date, no type or colour, so no rule can ever raise an
->   alert against them (the unit test `test_demo_registry_never_flags_a_real_plate` checks every one).
+>   **neutral placeholder records**: status ok, no road-tax date, no type or colour. The test
+>   `test_demo_registry_has_neutral_placeholders_for_labelled_plates` checks the exact lookups.
 
 ```bash
 python -m alpr.registry --make-demo                        # build / rebuild the simulated registry (the pipeline builds it when missing)
@@ -242,7 +242,7 @@ Six rules (`alpr/registry.py`, pure functions with unit tests):
 
 | Alert | Meaning | Colour |
 |---|---|---|
-| `UNMATCHED` | the plate is not in the registry; one character off a registered plate is treated as an OCR misread and raises no alert (`registry_misread_tolerance`) | orange |
+| `UNMATCHED` | the valid OCR reading has no exact match in the simulated registry | orange |
 | `EXPIRED` | road tax expired before the observation time | orange |
 | `ILLEGAL_FORMAT` | not a legal Malaysian plate format (`plates.parse_plate` / `OcrRead.valid`) | orange |
 | `BLACKLIST` | registry status is blacklisted (e.g. reported stolen) | red |
@@ -256,16 +256,13 @@ Six rules (`alpr/registry.py`, pure functions with unit tests):
   counter in the top bar.
 - Two vehicles **in view at the same time without overlapping** are no longer merged into one log row (previously,
   similar plates within 10 seconds were merged as one vehicle); an identical plate on both is a `DUPLICATE`.
-- **Misread tolerance**: in the demo video VCH 1587 was briefly confirmed as VCR 1587, and VN 1683 as VW 1683; a
-  plain lookup would have flagged these real vehicles as `UNMATCHED`. So a reading one character off a registered
-  plate is treated as a misread (no alert, and none of that record's other rules apply). Every fictitious plate in the
-  simulated registry is at least 2 characters away from every real plate, so a misread cannot land on a fictitious
-  record.
+- A one-character near match is a clue for OCR review. Only the exact registry record determines registration,
+  blacklisting, expiry and type. Older YAML files can still include `registry_misread_tolerance`.
 - Type matching is lenient: SUVs / MPVs / pickups / vans are often detected as truck, so both Car and Truck count as a
   match; the mismatch that matters is something like "a motorcycle plate on a car".
 
-**Simulated events in the demo**: real vehicles are never flagged, so the demo profile uses `registry_sim_events` to
-add 4 simulated events with **fictitious plates** to the plate log at set times. On the dashboard they are marked with
+**Simulated events in the demo**: the demo profile uses `registry_sim_events` to add 4 simulated events with
+**fictitious plates** to the plate log at set times. On the dashboard they are marked with
 a purple `SIMULATED EVENT` (there is no matching vehicle box in the view); in the JSON they are kept apart in
 `simulated_events`, never mixed into the camera results, and do not affect `alpr.evaluate`.
 
@@ -277,13 +274,13 @@ a purple `SIMULATED EVENT` (there is no matching vehicle box in the view); in th
 | 124 s | XSD 4004 | DUPLICATE (seen in Johor Bahru 17 minutes earlier, about 290 km away) |
 
 Notes:
-- When run on other time windows (e.g. the whole clip), real plates outside `alpr/gt` are not in the simulated
-  registry and show as `UNMATCHED`. That only means "not in the simulated registry", **not that the vehicle is
-  unregistered**; OCR misreads 2 or more characters off also show as `UNMATCHED`. Do not publish this kind of output.
+- `UNMATCHED` means the simulated registry has no exact entry for the OCR reading. This can occur for plates
+  outside `alpr/gt` or misreads of a recorded plate. Check the original image before drawing a conclusion,
+  and keep such real-vehicle output private.
 - `video_start_time` (2026-10-14 08:00) and `camera_latlon` (Kuala Lumpur) are a notional time and position for the
   demo, used for the road-tax and cross-camera travel-time calculations.
 - All settings are under `registry_*` in `alpr/config.yaml`: `registry_enabled`, `registry_path`, `registry_rules`
-  (to switch individual rules off), `registry_check_colour`, `registry_max_speed_kmh`, `registry_misread_tolerance`,
+  (to switch individual rules off), `registry_check_colour`, `registry_max_speed_kmh`,
   `registry_sim_events`.
 
 ## 5. Lane-level flow and dangerous driving (Part 3, scene 3: fixed camera on a pedestrian bridge)

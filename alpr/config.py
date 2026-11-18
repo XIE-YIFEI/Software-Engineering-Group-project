@@ -113,7 +113,6 @@ class AlprConfig:
         "UNMATCHED", "EXPIRED", "ILLEGAL_FORMAT", "BLACKLIST", "TYPE_MISMATCH", "DUPLICATE"])
     registry_check_colour: bool = False     # TYPE_MISMATCH also compares an HSV colour estimate
     registry_max_speed_kmh: float = 250.0   # DUPLICATE: faster implied travel between cameras = cloned plate
-    registry_misread_tolerance: bool = True  # 1 char off a registered plate = OCR misread, not UNMATCHED
     registry_sim_events: List[dict] = field(default_factory=list)   # SIMULATED sightings injected into the log
     video_start_time: str = ""         # wall-clock time of video second 0 (ISO); "" = now. Road-tax checks
     camera_name: str = ""
@@ -136,6 +135,8 @@ def load_config(profile: str, path: str = DEFAULT_PATH) -> AlprConfig:
     if profile not in profiles:
         raise ValueError(f"unknown profile '{profile}'; available: {', '.join(profiles) or 'none'}")
     merged = {**raw.get("common", {}), **(profiles[profile] or {})}
+    # Accept older YAML files while requiring an exact match for registry decisions.
+    merged.pop("registry_misread_tolerance", None)
     known = {f.name for f in fields(AlprConfig)}
     unknown = set(merged) - known
     if unknown:

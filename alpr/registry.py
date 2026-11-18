@@ -8,11 +8,10 @@ registry built by ``python -m alpr.registry --make-demo`` holds only
     deliberately expired / blacklisted / of the wrong type / seen at another camera, to demonstrate
     the alerts;
   * a *neutral placeholder* for every real plate hand-labelled in this project (``alpr/gt``): status
-    ok, no road-tax date, no body type, no colour - so no rule can raise an alert against a real vehicle.
+    ok, no road-tax date, no body type, no colour, so these records have no simulated violations.
 
 Rules (pure functions, unit-tested), applied by ``PlateChecker.check``:
-  UNMATCHED       the plate is not in the registry, and no registered plate is one character away
-                  (that is far more often an OCR misread of the registered plate than a fake one)
+  UNMATCHED       the valid observed plate has no exact record in the registry
   EXPIRED         road tax expired before the observation time
   ILLEGAL_FORMAT  the text is not a legal Malaysian plate (``plates.parse_plate`` / ``OcrRead.valid``)
   BLACKLIST       registry status is blacklisted (e.g. reported stolen)
@@ -320,15 +319,11 @@ class PlateChecker:
     """Applies the enabled rules to one observed plate.
 
     camera: (name, lat, lon) of the observing camera; without it the travel check is skipped.
-    misread_tolerance: a plate one character away from a registered plate is taken as an OCR misread
-    of it (no UNMATCHED; the record's other rules are not applied either, it may be another vehicle).
     """
 
     def __init__(self, registry: Registry, rules: Iterable[str] = ALL_RULES, check_colour: bool = False,
-                 max_speed_kmh: float = 250.0, camera: Optional[Tuple[str, float, float]] = None,
-                 misread_tolerance: bool = True):
+                 max_speed_kmh: float = 250.0, camera: Optional[Tuple[str, float, float]] = None):
         self.registry = registry
-        self.misread_tolerance = misread_tolerance
         self.rules = {r.upper() for r in rules}
         unknown = self.rules - set(ALL_RULES)
         if unknown:
@@ -341,7 +336,7 @@ class PlateChecker:
     def from_config(cls, cfg) -> "PlateChecker":
         camera = (cfg.camera_name or "camera", *cfg.camera_latlon) if len(cfg.camera_latlon) == 2 else None
         return cls(Registry.open(cfg.registry_path), cfg.registry_rules, cfg.registry_check_colour,
-                   cfg.registry_max_speed_kmh, camera, cfg.registry_misread_tolerance)
+                   cfg.registry_max_speed_kmh, camera)
 
     def check(self, plate: str, valid: Optional[bool] = None, when: Optional[datetime] = None,
               vtype: Optional[str] = None, colour: Optional[str] = None,
@@ -357,7 +352,7 @@ class PlateChecker:
         rec = self.registry.lookup(plate)
         found: List[Optional[Alert]] = []
         if rec is None:
-            if UNMATCHED in on and not (self.misread_tolerance and self.registry.near(plate)):
+            if UNMATCHED in on:
                 found.append(_alert(UNMATCHED, "no registration record"))
         else:
             if BLACKLIST in on:

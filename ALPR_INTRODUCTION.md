@@ -192,11 +192,11 @@ flowchart LR
 
 > **登记库是模拟的，不是真实登记数据。** 马来西亚 JPJ 登记数据不公开，`python -m alpr.registry --make-demo`
 > 生成的演示库里：虚构车辆的车牌全部以 `X` 开头（没有任何州使用 X 字头）；`alpr/gt/` 里人工标注过的真实车牌只是
-> 中性占位记录（状态 ok、无路税日期、无车型颜色），任何规则都不会对真实车辆报警。
+> 中性占位记录（状态 ok、无路税日期、无车型颜色），不包含模拟违法状态。
 
 | 告警 | 含义 |
 |---|---|
-| `UNMATCHED` | 登记库里查不到这个车牌（只差 1 个字符的视为 OCR 误读，不报警） |
+| `UNMATCHED` | 格式合法的 OCR 读数在模拟登记库中没有精确记录 |
 | `EXPIRED` | 路税在观测时间之前已过期 |
 | `ILLEGAL_FORMAT` | 不是合法的马来西亚车牌格式 |
 | `BLACKLIST` | 登记状态为黑名单（例如报失窃） |
@@ -204,7 +204,7 @@ flowchart LR
 | `DUPLICATE` | 套牌嫌疑：画面里两辆分开的车同时挂同一车牌，或在另一个摄像头出现、时间内不可能开到 |
 
 视频中，车辆进入车牌日志（CONFIRMED）时核验；仪表盘在车辆标签和日志行上显示红色（高）/ 橙色（中）告警徽章，
-顶部栏显示 `ALERTS` 计数。因为真实车辆不会被报警，演示视频在 103 / 110 / 117 / 124 秒加入了 4 条**虚构车牌的
+顶部栏显示 `ALERTS` 计数。演示视频在 103 / 110 / 117 / 124 秒加入了 4 条**虚构车牌的
 模拟事件**（紫色 `SIMULATED EVENT`，画面里没有对应车辆），分别演示黑名单、路税过期 + 车型不符、未登记、
 跨摄像头套牌；它们在 JSON 里单独放在 `simulated_events`。详见 [TEAM_GUIDE.md](TEAM_GUIDE.md) 第 4 节。
 
@@ -510,11 +510,11 @@ flowchart LR
 > **The registry is SIMULATED, not real registration data.** Malaysian (JPJ) registration data is not public. In
 > the demo registry built by `python -m alpr.registry --make-demo`, every fictitious vehicle has a plate starting
 > with `X` (no state series uses X); the real plates hand-labelled in `alpr/gt/` are neutral placeholders (status
-> ok, no road-tax date, no type or colour), so no rule can ever raise an alert against a real vehicle.
+> ok, no road-tax date, no type or colour), with no simulated violations attached.
 
 | Alert | Meaning |
 |---|---|
-| `UNMATCHED` | the plate is not in the registry (one character off a registered plate counts as an OCR misread, no alert) |
+| `UNMATCHED` | the valid OCR reading has no exact record in the simulated registry |
 | `EXPIRED` | road tax expired before the observation time |
 | `ILLEGAL_FORMAT` | not a legal Malaysian plate format |
 | `BLACKLIST` | registry status is blacklisted (e.g. reported stolen) |
@@ -522,8 +522,8 @@ flowchart LR
 | `DUPLICATE` | cloned plate suspected: two separate vehicles in view with the same plate, or seen at another camera too far away to have driven here in time |
 
 In the video, a vehicle is checked when it enters the plate log (CONFIRMED); the dashboard shows a red (high) /
-orange (medium) badge on the vehicle label and the plate-log row, and an `ALERTS` counter in the top bar. Because
-real vehicles are never flagged, the demo adds 4 **simulated events with fictitious plates** at 103 / 110 / 117 /
+orange (medium) badge on the vehicle label and the plate-log row, and an `ALERTS` counter in the top bar.
+The demo adds 4 **simulated events with fictitious plates** at 103 / 110 / 117 /
 124 s (purple `SIMULATED EVENT`, no vehicle box in the view): blacklist, expired road tax + type mismatch,
 unmatched, and a cloned plate seen at another camera. They are kept apart in the JSON (`simulated_events`).
 Details: [TEAM_GUIDE_EN.md](TEAM_GUIDE_EN.md), section 4.
