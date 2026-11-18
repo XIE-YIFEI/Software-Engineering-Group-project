@@ -62,6 +62,7 @@ STATUS_RANK = {ACQUIRING: 0, TENTATIVE: 1, CONFIRMED: 2}
 TRACKER_CFG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trackers", "bytetrack_alpr.yaml")
 APART_MAX_OVERLAP = 0.3   # two boxes overlapping less than this (of the smaller box) are two vehicles
 APART_MIN_FRAMES = 5      # ... seen like that in this many frames: never merged; identical plate = DUPLICATE
+MERGE_BOX_MIN_OVERLAP = 0.8  # near-matching reads need co-visible duplicate boxes
 PARTIAL_SAVE_INTERVAL_SEC = 5.0
 
 
@@ -125,8 +126,8 @@ class TrackState:
 @dataclass
 class LogEntry:
     """One vehicle in the plate log. A track enters the log once its plate reaches `log_min_status`.
-    Tracks that read the same (or a near-identical) plate within `merge_gap_sec` - the same vehicle
-    re-acquired after an occlusion - share one entry; the best-supported reading is shown."""
+    Within `merge_gap_sec`, exact matches can reconnect after occlusion. Near-matching reads can
+    share an entry when the tracks have strongly overlapping boxes in the same frame."""
     result: PlateResult
     vtype: str
     region: str
@@ -463,11 +464,26 @@ class AlprPipeline:
             return
         gap = self.cfg.merge_gap_sec * self.fps
         apart = (mine.apart if mine else set()) | self._apart_of.get(tid, set())
-        same = next((e for e in self.log if e is not mine and not e.simulated and not (e.track_ids & apart)
-                     and _same_plate(e.result.compact, result.compact) and idx - e.last_frame <= gap), None)
-        if same is not None and self._in_view_apart(same, tid, boxes or {}, idx):
-            same = None                            # that vehicle is in view elsewhere: this is another one
-        if same is not None:                       # same plate seen recently: the same vehicle re-acquired
+        boxes = boxes or {}
+        current_box = boxes.get(tid)
+        same = None
+        for entry in self.log:
+            if entry is mine or entry.simulated or entry.track_ids & apart or idx - entry.last_frame > gap:
+                continue
+            exact = entry.result.compact == result.compact
+            if not exact and (same is not None or not _same_plate(entry.result.compact, result.compact)):
+                continue
+            if self._in_view_apart(entry, tid, boxes, idx):
+                continue
+            if exact:
+                same = entry
+                break
+            # Without an overlapping detection, the similar plate may belong to another vehicle.
+            if current_box is not None and any(
+                t in boxes and _contain(boxes[t], current_box) >= MERGE_BOX_MIN_OVERLAP for t in entry.track_ids
+            ):
+                same = entry
+        if same is not None:
             if mine is not None:
                 same.track_ids |= mine.track_ids
                 same.apart |= mine.apart
@@ -731,8 +747,7 @@ class AlprPipeline:
 
 
 def _same_plate(a: str, b: str) -> bool:
-    """Two readings of one vehicle: identical, or a near-miss (<=2 edits, <=1 for short plates) - two
-    different vehicles with near-identical plates within `merge_gap_sec` in one camera view are rare."""
+    """Compare OCR strings when checking whether overlapping boxes are duplicates."""
     if a == b:
         return True
     return edit_distance(a, b) <= (1 if min(len(a), len(b)) <= 4 else 2)

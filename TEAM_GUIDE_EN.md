@@ -117,8 +117,9 @@ What changed in the video pipeline (details in the comments at the top of `alpr/
 4. **Voting**: weight = OCR confidence × quality × (plate width / 100 px)², so distant blurry readings (which are wrong
    in a consistent way) cannot outvote close, sharp ones; low-resolution readings are capped at 15, full-resolution
    readings are not capped; **every character needs a ≥60% majority** before the plate is CONFIRMED.
-5. **Plate log**: one row per vehicle, CONFIRMED plates only; a plate identical to, or within 2 characters of, one seen
-   in the last 10 seconds counts as the same vehicle (re-acquired).
+5. **Plate log**: one row per vehicle, CONFIRMED plates only. An exact match within the last 10 seconds can
+   reconnect a track after occlusion. Similar readings can share a row when the two boxes strongly overlap
+   in the same frame.
 6. **Traffic flow** (`alpr/flow.py`): counting line, per-type counts, vehicles per minute, a 10-second time series
    (the `flow` field of `*.plates.json`) that can be used directly as training data for a later flow-prediction model.
 

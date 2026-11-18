@@ -396,7 +396,7 @@ def test_video_evaluate_ignores_unverifiable_and_counts_duplicates():
 
 
 def test_same_vehicle_plate_matching():
-    """Two tracks of one vehicle: identical or near-identical readings merge, different plates do not."""
+    """Character tolerance for comparing overlapping detections."""
     from alpr.pipeline import _same_plate
     assert _same_plate("WLK6994", "VUK6994")          # one fragment misread two characters
     assert _same_plate("VN683", "VN1683")             # dropped digit
@@ -556,6 +556,29 @@ def test_reacquired_or_double_boxed_vehicle_is_still_one_entry():
         p._update_log(1, st1, res, idx, boxes)
         p._update_log(2, st2, res, idx, boxes)
     assert len(p.log) == 1 and p.log[0].alerts == []
+
+
+def test_sequential_confirmed_similar_plates_keep_separate_records():
+    first = PlateResult("XQA 1234", "XQA1234", 0.98, 12, CONFIRMED)
+    second = PlateResult("XQA 1235", "XQA1235", 0.98, 12, CONFIRMED)
+    road_box = [0, 0, 100, 100]
+    p = _bare_pipeline()
+    p.checker = None
+    p._update_log(1, _car_track(), first, 1, {1: road_box})
+    p._update_log(2, _car_track(), second, 31, {2: road_box})
+    assert [(e.result.compact, e.track_ids) for e in p.log] == [("XQA1234", {1}), ("XQA1235", {2})]
+
+
+def test_similar_reads_of_co_visible_duplicate_boxes_can_share_one_record():
+    first = PlateResult("XQA 1234", "XQA1234", 0.98, 12, CONFIRMED)
+    second = PlateResult("XQA 1235", "XQA1235", 0.88, 6, CONFIRMED)
+    boxes = {1: [0, 0, 100, 100], 2: [5, 5, 100, 100]}
+    p = _bare_pipeline()
+    p.checker = None
+    p._update_log(1, _car_track(), first, 1, boxes)
+    p._update_log(2, _car_track(), second, 1, boxes)
+    entry, = p.log
+    assert entry.track_ids == {1, 2} and entry.result.compact == "XQA1234"
 
 
 def test_passing_misread_does_not_raise_an_alert():
