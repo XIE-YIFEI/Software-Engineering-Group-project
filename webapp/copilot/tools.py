@@ -19,6 +19,7 @@ import re
 import sqlite3
 import traceback
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Type
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -516,14 +517,26 @@ class RunIn(In):
 
 
 @tool("traffic_summary", ROAD, """Traffic figures of one run: vehicles and vehicles per minute, by type with shares,
-per lane (count, flow, occupancy, density, speed with its error), per direction, vehicles outside the lanes, and the
-COUNT of withheld violations of real vehicles (never their details).""", RunIn)
+analysed time window, crossing ranks and lane counts, flow, occupancy, density, speed with its error, direction totals,
+and counts inside and outside the lanes. Withheld violations of real vehicles are counted. Cite the returned ref.""", RunIn)
 def traffic_summary(ctx: Ctx, a: RunIn) -> Dict[str, Any]:
     s = traffic_svc.summary(ctx.conn, ctx.user, a.run_id)
-    return {"run": s.run.label, "camera": s.run.camera_name, "starts": s.run.clock_origin, "vehicles": s.total,
+    run = s.run
+    origin = clock.parse(run.clock_origin)
+    start_sec, end_sec = run.window_start_sec or 0.0, run.window_end_sec
+    starts_at = clock.iso(origin + timedelta(seconds=start_sec))
+    ends_at = clock.iso(origin + timedelta(seconds=end_sec)) if end_sec is not None else None
+    ranks = {lane.name: rank for rank, lane in enumerate(sorted(s.lanes, key=lambda lane: -lane.count), start=1)}
+    ref = f"R:{run.id}"
+    ctx.citations[ref] = {"ref": ref, "kind": "traffic_run", "id": run.id, "time": starts_at,
+                          "label": run.label, "link": f"/traffic?run={run.id}"}
+    return {"ref": ref, "run": run.label, "camera": run.camera_name, "starts": run.clock_origin,
+            "window": {"start_sec": start_sec, "end_sec": end_sec, "starts_at": starts_at, "ends_at": ends_at},
+            "vehicles": s.total, "in_lanes": sum(lane.count for lane in s.lanes),
             "seconds": s.duration_sec, "minutes": round(s.duration_sec / 60.0, 1), "veh_per_min": s.veh_per_min,
             "by_type": s.by_type, "by_type_share_pct": {k: derived.share(v, s.total) for k, v in s.by_type.items()},
-            "lanes": [{"lane": l.name, "direction": l.group, "vehicles": l.count, "veh_per_min": l.veh_per_min,
+            "lanes": [{"lane": l.name, "direction": l.group, "rank_by_crossings": ranks[l.name],
+                       "vehicles": l.count, "veh_per_min": l.veh_per_min,
                        "occupancy_pct": derived.pct(l.occupancy), "density": l.density, "density_unit": l.density_unit,
                        "speed_kmh": l.mean_speed_kmh, "speed_error_kmh_1sigma": l.speed_error_kmh} for l in s.lanes],
             "lane_count": len(s.lanes),

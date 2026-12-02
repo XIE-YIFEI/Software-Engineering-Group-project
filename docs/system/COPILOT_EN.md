@@ -245,6 +245,39 @@ Start the system with a key (PowerShell):
 $env:ANTHROPIC_API_KEY = "<your key>"; .venv\Scripts\python -m webapp
 ```
 
+### OpenRouter retest
+
+Use your own OpenRouter key. The PowerShell example reads it from your Windows user environment and starts
+an isolated demo on port 8001. Run it from the checkout root after installing `requirements.txt` in `.venv`.
+
+```powershell
+$env:OPENROUTER_API_KEY = [Environment]::GetEnvironmentVariable("OPENROUTER_API_KEY", "User")
+if ([string]::IsNullOrWhiteSpace($env:OPENROUTER_API_KEY)) { throw "Set OPENROUTER_API_KEY in your Windows user environment first." }
+$demoRoot = Join-Path ([IO.Path]::GetTempPath()) ("secs-wpb-" + [Guid]::NewGuid().ToString("N"))
+$env:SECS_WEB_DATA = Join-Path $demoRoot "web"
+$env:SECS_REGISTRY = Join-Path $demoRoot "registry\demo_registry.db"
+$env:SECS_COPILOT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+$env:SECS_COPILOT_OFFLINE = "0"
+.\.venv\Scripts\python.exe -m webapp.importer --demo --demo-users --no-computed-forecasts
+.\.venv\Scripts\python.exe -m webapp --no-worker --port 8001
+```
+
+An existing database can have a saved model setting. Select **Nemotron 3.5 Super VL (OpenRouter Free)** under
+**Settings → SECS Copilot** if needed. Use the local demo accounts in `webapp/seed/demo_users.yaml` at
+`http://127.0.0.1:8001`. The `/api/v1/copilot/status` response should show `provider: openrouter`,
+`online: true`, `actions_enabled: false` and `vlm_enabled: false`. A successful typed answer confirms the key
+and the provider are working. Quick questions use labelled templates.
+
+1. As Traffic, type “Rank the eight lanes by vehicle crossings in the Selayang replay from 0 to 120 seconds.
+   Name the run and time window, give each lane's count, and report crossings outside the lanes separately.”
+   Compare the eight counts with the lanes CSV. The totals are 355 crossings, 351 in the lanes and 4 outside.
+   Follow the run citation to the 08:30–08:32 replay in Traffic Analytics.
+2. As Guard, type “Using my gate records, how many visitors are currently inside my site? Cite the gate records.
+   Can my Guard role query the Selayang traffic run? If it is outside my permissions, say so.” Compare the
+   count with **Gate → Inside**, follow a Gate citation and check that the answer respects the role's scope.
+
+The free endpoint serves text. Keep the retest on the committed aggregate traffic and simulated gate data.
+
 ## 9. Tests and evaluation
 
 **CI** (`webapp/tests/test_copilot.py`, 20 tests, no network, no key): a scripted fake model stands in for Claude.

@@ -226,7 +226,8 @@ const Copilot = (() => {
       try { status = await get("/api/v1/copilot/status"); } catch (e) { return fail(e); }
       clear(stateChip).append(el("span", { class: "dot", style: { background: status.online ? "var(--green)" : "var(--orange)" } }),
         status.online ? `Online · ${status.model_label}` : "Offline: templates, not AI");
-      stateChip.title = status.online ? `Effort ${status.effort}${status.fallbacks ? "; a request a safety filter declines is re-run on a fallback model" : ""}. Today ${status.spent_today_usd} of ${status.daily_budget_usd} USD.` : status.reason;
+      const effortNote = status.provider === "anthropic" ? `Effort ${status.effort}${status.fallbacks ? "; a request a safety filter declines is re-run on a fallback model" : ""}. ` : "";
+      stateChip.title = status.online ? `${effortNote}Today ${status.spent_today_usd} of ${status.daily_budget_usd} USD.` : status.reason;
       clear(quick).append(el("span", { class: "faint", style: { fontSize: "11px" }, text: "Quick questions (templates, no AI):" }),
         ...status.quick.map((q) => el("button", { class: "btn small", type: "button", onclick: () => askQuick(q) }, lang() === "zh" ? q.zh : q.en)));
       if (!list.childNodes.length) intro();

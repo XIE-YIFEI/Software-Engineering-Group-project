@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_web as W  # noqa: E402  (shares the temporary demo database and the login helper)
@@ -664,13 +665,15 @@ def test_copilot_api_pages_and_streamed_chat():
             "/api/v1/auth/me").json()["user"]["role"]]
     assert W.client(app, "police1").get("/api/v1/copilot/settings").status_code == 403
     st_admin = W.client(app, "admin1").get("/api/v1/copilot/settings").json()
-    assert [m["id"] for m in st_admin["models"]] == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert [m["id"] for m in st_admin["models"]] == [
+        "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", config.OPENROUTER_MODEL,
+    ]
     assert W.client(app, "admin1").put("/api/v1/copilot/settings", json={"model": "gpt-4"}).status_code == 422
     # streamed chat through the API with the fake model standing in for Claude
     fake = FakeLLM(lambda m, t: [tool("gate_inside")] if first_call(m) else
                    [text(f"{last_tool_result(m)['count']} visitors inside, {last_tool_result(m)['overstays']} overstaying.")])
     real_make, real_creds = agent.make_llm, config.credentials
-    agent.make_llm, config.credentials = (lambda cfg: fake), (lambda: (True, ""))
+    agent.make_llm, config.credentials = (lambda cfg: fake), (lambda model: (True, ""))
     try:
         g = W.client(app, "guard1")
         r = g.post("/api/v1/copilot/chat", json={"message": "Who is inside?", "page": {"path": "/gate", "evil": "x"}})
@@ -999,6 +1002,121 @@ def test_the_anthropic_sdk_request_and_stream_parsing():
         assert len(bodies) == 3 and "fallbacks" not in bodies[2]
     finally:
         AnthropicLLM.no_fallbacks = False
+
+
+def test_openrouter_traffic_chat_streams_tools_and_cites_the_replay():
+    try:
+        import anthropic
+        import httpx2
+    except ImportError:
+        print("  (anthropic not installed: skipped)")
+        return
+
+    _, app, conn = setup()
+    admin = W.client(app, "admin1")
+    traffic = W.client(app, "traffic1")
+    model = config.OPENROUTER_MODEL
+    question = ("Rank the eight lanes by vehicle crossings in the Selayang replay from 0 to 120 seconds. "
+                "Name the run and time window, give each lane's count, and report crossings outside the lanes separately.")
+    requests = []
+    citations = []
+
+    def gateway(request):
+        assert str(request.url) == "https://openrouter.ai/api/v1/messages"
+        assert request.headers["authorization"] == "Bearer openrouter-test-token"
+        assert "x-api-key" not in request.headers and "anthropic-beta" not in request.headers
+        assert "x-claude-custom" not in request.headers
+        body = json.loads(request.content)
+        assert set(body) == {"model", "max_tokens", "system", "messages", "tools", "stream"}
+        assert body["model"] == model and body["stream"] is True
+        assert body["tools"] == tools.definitions("traffic")
+        assert all(m["role"] != "system" for m in body["messages"])
+        assert all("cache_control" not in block for block in body["system"])
+        context = body["system"][-1]["text"]
+        assert "Session context from the system" in context and "traffic1" not in context
+
+        if not requests:
+            block = {"type": "tool_use", "id": "toolu_runs", "name": "traffic_runs", "input": {}}
+        elif len(requests) == 1:
+            result = body["messages"][-1]["content"][0]
+            assert result["type"] == "tool_result" and result["tool_use_id"] == "toolu_runs"
+            run = next(r for r in json.loads(result["content"])["runs"] if r["camera_kind"] == "lane")
+            block = {"type": "tool_use", "id": "toolu_summary", "name": "traffic_summary", "input": {"run_id": run["run_id"]}}
+        else:
+            assert len(requests) == 2
+            result = body["messages"][-1]["content"][0]
+            assert result["type"] == "tool_result" and result["tool_use_id"] == "toolu_summary"
+            summary = json.loads(result["content"])
+            assert (summary["vehicles"], summary["in_lanes"], summary["outside_lanes"]) == (355, 351, 4)
+            assert summary["window"] == {"start_sec": 0.0, "end_sec": 120.0, "starts_at": "2026-10-14T08:30:00.000",
+                                         "ends_at": "2026-10-14T08:32:00.000"}
+            lanes = sorted(summary["lanes"], key=lambda lane: lane["rank_by_crossings"])
+            assert [lane["rank_by_crossings"] for lane in lanes] == list(range(1, 9))
+            assert (lanes[0]["lane"], lanes[0]["vehicles"]) == ("Out1", 85)
+            citations.append(summary["ref"])
+            rows = "\n".join(f"| {lane['rank_by_crossings']} | {lane['lane']} | {lane['vehicles']} |" for lane in lanes)
+            block = text(f"08:30:00–08:32:00. [[{summary['ref']}]]\n\n| Rank | Lane | Crossings |\n| --- | --- | --- |\n"
+                         f"{rows}\n\n355 crossings. 351 inside the lanes and 4 outside the lanes.")
+        requests.append(body)
+
+        if block["type"] == "tool_use":
+            start = {**block, "input": {}}
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+            reason = "tool_use"
+        else:
+            start = text("")
+            delta = {"type": "text_delta", "text": block["text"]}
+            reason = "end_turn"
+        events = [
+            {"type": "message_start", "message": {"id": f"msg_{len(requests)}", "type": "message", "role": "assistant",
+             "model": "nvidia/nemotron-3.5-super-vl-20261015:free", "content": [], "stop_reason": None,
+             "stop_sequence": None, "usage": {"input_tokens": 120, "output_tokens": 0}}},
+            {"type": "content_block_start", "index": 0, "content_block": start},
+            {"type": "content_block_delta", "index": 0, "delta": delta},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": None}, "usage": {"output_tokens": 20}},
+            {"type": "message_stop"},
+        ]
+        content = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=content.encode())
+
+    sdk = anthropic.Anthropic
+
+    def mock_client(**kwargs):
+        return sdk(**kwargs, http_client=anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(gateway)))
+
+    try:
+        with patch.dict(os.environ, {
+            "ANTHROPIC_API_KEY": "different-credential",
+            "ANTHROPIC_CUSTOM_HEADERS": (
+                "Authorization: Bearer claude-test-token\nauthorization: Bearer other-claude-token\n"
+                "X-API-Key: claude-test-key\nX-Claude-Custom: claude-only\nAnthropic-Beta: claude-beta"
+            ),
+            "SECS_COPILOT_OFFLINE": "0",
+        }):
+            os.environ.pop("OPENROUTER_API_KEY", None)
+            settings = admin.put("/api/v1/copilot/settings", json={"model": model})
+            assert settings.status_code == 200 and settings.json()["provider"] == "openrouter"
+            assert "OPENROUTER_API_KEY" in settings.json()["reason"]
+            assert "event: offline" in traffic.post("/api/v1/copilot/chat", json={"message": question}).text
+            image_settings = admin.put("/api/v1/copilot/settings", json={"vlm_enabled": True})
+            assert image_settings.status_code == 422 and image_settings.json()["detail"] == "image checks require a Claude model"
+            os.environ["OPENROUTER_API_KEY"] = "openrouter-test-token"
+            with patch.object(anthropic, "Anthropic", new=mock_client):
+                response = traffic.post("/api/v1/copilot/chat", json={"message": question, "page": {"path": "/traffic"}})
+
+        assert response.status_code == 200 and len(requests) == 3, response.text
+        done = re.search(r"^event: done\r?\ndata: ([^\r\n]+)", response.text, re.M)
+        assert done is not None, response.text
+        answer = json.loads(done[1])["display"]
+        ref, = citations
+        assert answer["problem"] is None and answer["cost_usd"] == 0 and answer["check"]["ok"]
+        assert f"[[{ref}]]" in answer["text"] and answer["citations"][ref]["link"] == f"/traffic?run={ref.split(':')[1]}"
+        assert [step["tool"] for step in answer["steps"]] == ["traffic_runs", "traffic_summary"]
+        assert db.scalar(conn, "SELECT COUNT(*) FROM copilot_usage WHERE cost_usd = 0") == 3
+    finally:
+        conn.close()
+        config.reset_availability()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""The model behind the copilot: the official Anthropic Python SDK, or a scripted fake for tests and CI.
+"""The copilot's Anthropic Messages client and scripted test model.
 
 `stream(...)` is a generator: it yields ("text", delta) while the model writes and ends with ("turn", ModelTurn), one
 model call per call of `stream`. The agent loop (agent.py) runs the tools between calls (a manual tool loop, so CI
@@ -8,12 +8,13 @@ Request settings (AnthropicLLM): adaptive thinking with an explicit effort; prom
 frozen system prompt (which caches the tools before it as well) plus automatic caching of the growing conversation;
 tool inputs streamed eagerly (validated against the tool's schema before anything runs, tools.py); and, on the models
 that support it, the server-side fallback that re-runs a request a safety classifier declined on the model Anthropic
-recommends for that case (`fallbacks: "default"`).
+recommends for that case (`fallbacks: "default"`). OpenRouter uses the standard Messages endpoint and tool blocks.
 """
 from __future__ import annotations
 
 import itertools
 import json
+import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
@@ -89,35 +90,63 @@ def turn_cost(model: str, usage: Any) -> float:
 
 
 class AnthropicLLM:
-    """Claude through the official SDK (anthropic >= 1.17, the beta messages surface for the fallback parameter)."""
+    """Stream Messages through the SDK using the endpoint selected by the model ID."""
     no_fallbacks = False                    # set when the account rejects the server-side fallback beta
 
     def __init__(self, model: str = config.DEFAULT_MODEL, effort: str = "medium", client: Any = None):
-        if client is None:
-            import anthropic
-            client = anthropic.Anthropic(max_retries=2, timeout=120.0)
-        self.client = client
         self.model = model
         self.effort = effort
+        self.openrouter = config.provider(model) == "openrouter"
+        if client is None:
+            import anthropic
+            if self.openrouter:
+                key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+                if not key:
+                    raise LLMUnavailable("set OPENROUTER_API_KEY and restart")
+                # The SDK adds Claude's environment headers even with an explicit third-party endpoint.
+                headers = {}
+                for line in os.environ.get("ANTHROPIC_CUSTOM_HEADERS", "").split("\n"):
+                    name, separator, _ = line.partition(":")
+                    if separator:
+                        name = name.strip()
+                        headers[name] = f"Bearer {key}" if name.lower() == "authorization" else anthropic.omit
+                client = anthropic.Anthropic(base_url="https://openrouter.ai/api", auth_token=key,
+                                             default_headers=headers, max_retries=0, timeout=120.0)
+            else:
+                client = anthropic.Anthropic(max_retries=2, timeout=120.0)
+        self.client = client
 
     def stream(self, *, system: List[Dict[str, Any]], messages: List[Dict[str, Any]],
                tools: Optional[List[Dict[str, Any]]] = None, max_tokens: int = config.MAX_TOKENS,
                output_schema: Optional[Dict[str, Any]] = None) -> Iterator[Event]:
         import anthropic
-        output_config: Dict[str, Any] = {"effort": self.effort}
-        if output_schema is not None:
-            output_config["format"] = {"type": "json_schema", "schema": output_schema}
-        kw: Dict[str, Any] = dict(model=self.model, max_tokens=max_tokens, system=system, messages=messages,
-                                  thinking={"type": "adaptive"}, output_config=output_config,
-                                  cache_control={"type": "ephemeral"})
-        if tools:
-            kw["tools"] = [{**t, "eager_input_streaming": True} for t in tools]
-        if config.MODELS.get(self.model, {}).get("fallbacks") and not AnthropicLLM.no_fallbacks:
-            kw["betas"] = ["server-side-fallback-2026-07-01"]
-            kw["fallbacks"] = "default"
+        kw: Dict[str, Any] = dict(model=self.model, max_tokens=max_tokens, system=system, messages=messages)
+        if self.openrouter:
+            if output_schema is not None:
+                raise LLMError("image checks require a Claude model")
+            # The gateway accepts the standard system field. Use the latest per-question context there.
+            kw["system"] = [{"type": "text", "text": block["text"]} for block in system]
+            context = next((m["content"] for m in reversed(messages) if m["role"] == "system"), None)
+            if context:
+                kw["system"].append({"type": "text", "text": context})
+            kw["messages"] = [m for m in messages if m["role"] != "system"]
+            if tools:
+                kw["tools"] = tools
+            messages_api = self.client.messages
+        else:
+            output_config: Dict[str, Any] = {"effort": self.effort}
+            if output_schema is not None:
+                output_config["format"] = {"type": "json_schema", "schema": output_schema}
+            kw.update(thinking={"type": "adaptive"}, output_config=output_config, cache_control={"type": "ephemeral"})
+            if tools:
+                kw["tools"] = [{**t, "eager_input_streaming": True} for t in tools]
+            if config.MODELS.get(self.model, {}).get("fallbacks") and not AnthropicLLM.no_fallbacks:
+                kw["betas"] = ["server-side-fallback-2026-07-01"]
+                kw["fallbacks"] = "default"
+            messages_api = self.client.beta.messages
         try:
             try:
-                with self.client.beta.messages.stream(**kw) as s:
+                with messages_api.stream(**kw) as s:
                     for event in s:
                         if event.type == "text":
                             yield "text", event.text
@@ -129,7 +158,7 @@ class AnthropicLLM:
                 AnthropicLLM.no_fallbacks = True    # this account does not take the beta: carry on without it
                 kw.pop("fallbacks")
                 kw.pop("betas")
-                with self.client.beta.messages.stream(**kw) as s:
+                with messages_api.stream(**kw) as s:
                     for event in s:
                         if event.type == "text":
                             yield "text", event.text
@@ -138,7 +167,8 @@ class AnthropicLLM:
         except ValueError as e:                     # tool JSON the SDK could not parse at all (not an API error)
             raise LLMInvalidToolJSON(str(e)) from e
         except anthropic.AuthenticationError as e:
-            config.mark_unreachable("the API key was rejected (check ANTHROPIC_API_KEY)", 600)
+            key_name = "OPENROUTER_API_KEY" if self.openrouter else "ANTHROPIC_API_KEY"
+            config.mark_unreachable(f"the API key was rejected (check {key_name})", 600, model=self.model)
             raise LLMUnavailable("the API key was rejected") from e
         except anthropic.PermissionDeniedError as e:
             raise LLMUnavailable(f"this key may not use {self.model}: {e.message}") from e
@@ -153,14 +183,15 @@ class AnthropicLLM:
                 raise LLMUnavailable(f"the model service is busy or failing (HTTP {e.status_code}); try again") from e
             raise LLMError(f"the model service returned HTTP {e.status_code}: {e.message}") from e
         except anthropic.APIConnectionError as e:
-            config.mark_unreachable("the model service could not be reached (no network?)")
+            config.mark_unreachable("the model service could not be reached (no network?)", model=self.model)
             raise LLMUnavailable("the model service could not be reached") from e
         blocks = [b.to_dict() for b in msg.content]
         fb = next((b for b in reversed(blocks) if b.get("type") == "fallback"), None)
         details = msg.stop_details.to_dict() if getattr(msg, "stop_details", None) is not None else None
         yield "turn", ModelTurn(
             content=clean_blocks(blocks), stop_reason=msg.stop_reason, model=msg.model, usage=usage_dict(msg.usage),
-            cost_usd=turn_cost(msg.model, msg.usage), stop_details=details, request_id=request_id,
+            cost_usd=0.0 if self.openrouter else turn_cost(msg.model, msg.usage), stop_details=details,
+            request_id=request_id,
             fallback=f"{fb['from']['model']} -> {fb['to']['model']}" if fb else None)
 
 

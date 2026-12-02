@@ -95,7 +95,7 @@
   }
 
   /* SECS Copilot: model, effort, the optional image checks (off by default), status and cost. The API key is read
-     from the server's environment (ANTHROPIC_API_KEY) and never entered here. */
+     from the server's environment. */
   async function copilot() {
     const box = $("#copilot");
     let c;
@@ -104,17 +104,28 @@
       text: `${m.label} (${m.price_usd_per_mtok.input} / ${m.price_usd_per_mtok.output} USD per million tokens in / out)` })));
     const effort = el("select", { name: "effort" }, ...c.efforts.map((e) => el("option", { value: e, text: e, selected: e === c.effort })));
     const vlm = el("input", { type: "checkbox", checked: c.vlm_enabled });
+    const updateModelOptions = () => {
+      const supportsClaudeOptions = c.models.find((m) => m.id === model.value)?.provider === "anthropic";
+      effort.disabled = vlm.disabled = !supportsClaudeOptions;
+    };
+    model.addEventListener("change", updateModelOptions);
+    updateModelOptions();
     const u = c.usage, q = u.cost_per_question;
     clear(box).append(el("h2", { text: "SECS Copilot (AI assistant)" }),
-      el("p", { class: c.online ? "notice info" : "notice warn", text: c.online ? `Online · ${c.model_label} · effort ${c.effort}${c.fallbacks ? " · refused requests are re-run on a fallback model (server-side)" : ""}`
+      el("p", { class: c.online ? "notice info" : "notice warn", text: c.online ? `Online · ${c.model_label}${c.provider === "anthropic" ? ` · effort ${c.effort}` : ""}${c.fallbacks ? " · refused requests are re-run on a fallback model (server-side)" : ""}`
         : `Offline: ${c.reason}. The panel answers the quick questions with templates.` }),
       el("label", { class: "field", style: { marginBottom: "10px" } }, "Model (the default is Claude Opus 5.5; switching starts new conversations)", model),
       el("label", { class: "field", style: { marginBottom: "10px" } }, "Effort (more thinking costs more)", effort),
       el("label", { class: "row", style: { gap: "8px", marginBottom: "6px" } }, vlm, el("b", { text: "Image checks (VLM): second reading of provisional plates, appearance check" })),
       el("p", { class: "muted", style: { fontSize: "12px", marginTop: 0 }, text: "Off by default. When on, police officers can send plate crops and vehicle images of REAL vehicles to a third-party AI service (Anthropic), one image per click, each recorded in the audit log with its SHA-256. Following the data-minimisation principle of Malaysia's PDPA 2010, switch it on only for local demos." }),
       el("button", { class: "btn primary", onclick: async () => {
-        if (vlm.checked && !c.vlm_enabled && !confirm("Switch on the image checks? Camera images of real vehicles will be sent to a third-party AI service when an officer asks for a check.")) return;
-        try { await api("PUT", "/api/v1/copilot/settings", { model: model.value, effort: effort.value, vlm_enabled: vlm.checked }); toast("Copilot settings saved (audit-logged)"); copilot(); } catch (e) { fail(e); }
+        const changes = { model: model.value };
+        if (!vlm.disabled) {
+          if (vlm.checked && !c.vlm_enabled && !confirm("Switch on the image checks? Camera images of real vehicles will be sent to a third-party AI service when an officer asks for a check.")) return;
+          changes.effort = effort.value;
+          changes.vlm_enabled = vlm.checked;
+        }
+        try { await api("PUT", "/api/v1/copilot/settings", changes); toast("Copilot settings saved (audit-logged)"); copilot(); } catch (e) { fail(e); }
       } }, "Save copilot settings"),
       el("h3", { style: { marginTop: "16px" }, text: `Usage, last ${u.days} days: ${u.total_usd} USD · today ${c.spent_today_usd} of ${c.daily_budget_usd} USD` }),
       el("p", { class: "muted", style: { fontSize: "12px" }, text: `${u.questions} chat questions; cost per question: mean ${q.mean ?? "–"}, median ${q.median ?? "–"}, max ${q.max ?? "–"} USD.` }),

@@ -1,11 +1,10 @@
 """Copilot configuration: model, effort, limits, prices, and whether the AI service is available.
 
-The API key is never stored by the system: the Anthropic SDK reads ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, or an
-`ant auth login` profile) from the environment of the server process. Environment variables set the defaults; the
-administrator can switch the model, the effort and the optional image checks on the Settings page (stored in the
-settings table, audit-logged):
+Credentials are read from the server process. Claude uses the Anthropic SDK's credential discovery. The free
+OpenRouter model uses OPENROUTER_API_KEY. Environment variables set the defaults. Administrators can change
+the model, effort and image checks in Settings (audit-logged):
 
-    SECS_COPILOT_MODEL      claude-opus-5-5 (default) | claude-sonnet-5-5 | claude-haiku-5-5
+    SECS_COPILOT_MODEL      one of MODELS below (default: claude-opus-5-5)
     SECS_COPILOT_EFFORT     low | medium (default) | high
     SECS_COPILOT_OFFLINE=1  force offline mode: template answers, no model calls (e.g. a demo without network)
 
@@ -22,12 +21,15 @@ from typing import Any, Dict, Optional, Tuple
 from .. import clock, db
 
 DEFAULT_MODEL = "claude-opus-5-5"
+OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 # USD per million tokens (Claude API list prices, October 2026): input, output, 5-minute cache write, cache read.
 # Update when the prices change. `fallbacks`: the model accepts server-side refusal fallbacks (fallbacks: "default").
 MODELS: Dict[str, Dict[str, Any]] = {
     "claude-opus-5-5": {"label": "Claude Opus 5.5", "price": (4.00, 20.00, 5.00, 0.20), "fallbacks": True},
     "claude-sonnet-5-5": {"label": "Claude Sonnet 5.5", "price": (2.00, 10.00, 2.50, 0.20), "fallbacks": True},
     "claude-haiku-5-5": {"label": "Claude Haiku 5.5", "price": (0.10, 0.50, 0.125, 0.01), "fallbacks": False},
+    OPENROUTER_MODEL: {"label": "Nemotron 3.5 Super VL (OpenRouter Free)", "price": (0.0, 0.0, 0.0, 0.0),
+                       "fallbacks": False},
 }
 # Models a refused request may be re-run on by the server-side fallback; they bill at their own prices.
 OTHER_PRICES: Dict[str, Tuple[float, float, float, float]] = {
@@ -50,6 +52,10 @@ UNREACHABLE_PAUSE = 120     # seconds offline after the model service could not 
 ACTIONS_ENABLED = False
 READ_ONLY = ("the copilot is read-only: it cannot issue passes, change lists or alert statuses, or reveal plates, and "
              "it does not prepare these for confirmation. Do it on the page itself, with your role's own permissions.")
+
+
+def provider(model: str) -> str:
+    return "openrouter" if model == OPENROUTER_MODEL else "anthropic"
 
 
 def price(model: str) -> Tuple[float, float, float, float]:
@@ -86,45 +92,54 @@ class CopilotConfig:
 
 def load(conn: sqlite3.Connection) -> CopilotConfig:
     model = db.get_setting(conn, "copilot_model") or os.environ.get("SECS_COPILOT_MODEL") or DEFAULT_MODEL
+    model = model if model in MODELS else DEFAULT_MODEL
     effort = db.get_setting(conn, "copilot_effort") or os.environ.get("SECS_COPILOT_EFFORT") or "medium"
-    return CopilotConfig(model=model if model in MODELS else DEFAULT_MODEL,
+    return CopilotConfig(model=model,
                          effort=effort if effort in EFFORTS else "medium",
-                         vlm_enabled=bool(db.get_setting(conn, "copilot_vlm_enabled") or False),
+                         vlm_enabled=provider(model) == "anthropic" and bool(db.get_setting(conn, "copilot_vlm_enabled")),
                          questions_per_hour=int(db.get_setting(conn, "copilot_questions_per_hour")),
                          daily_budget_usd=float(db.get_setting(conn, "copilot_daily_budget_usd")),
                          retention_days=int(db.get_setting(conn, "copilot_retention_days")))
 
 
 # ---------------------------------------------------------------------------- availability
-_state: Dict[str, Any] = {"checked": 0.0, "creds": None, "down_until": 0.0, "down_reason": ""}
+_state: Dict[str, Any] = {"checked": 0.0, "creds": None}
+_outage: Dict[str, Tuple[float, str]] = {}
 
 
-def credentials() -> Tuple[bool, str]:
-    """Whether the SDK finds a credential (no network call; cached for a minute)."""
-    if time.monotonic() - _state["checked"] < 60 and _state["creds"] is not None:
+def credentials(model: str = DEFAULT_MODEL) -> Tuple[bool, str]:
+    """Check local credentials. Cache Anthropic SDK discovery for one minute."""
+    openrouter = provider(model) == "openrouter"
+    if openrouter and not os.environ.get("OPENROUTER_API_KEY", "").strip():
+        return False, "no OpenRouter API key: set OPENROUTER_API_KEY and restart"
+    if not openrouter and time.monotonic() - _state["checked"] < 60 and _state["creds"] is not None:
         return _state["creds"]
     try:
         import anthropic
     except ImportError:
         found = (False, "the anthropic package is not installed (pip install -r requirements.txt)")
     else:
+        if openrouter:
+            return True, ""
         try:
-            c = anthropic.Anthropic()
-            ok = bool(c.api_key or c.auth_token or getattr(c, "credentials", None) is not None)
+            with anthropic.Anthropic() as c:
+                ok = bool(c.api_key or c.auth_token or getattr(c, "credentials", None) is not None)
             found = (ok, "" if ok else "no API key: set ANTHROPIC_API_KEY (or run `ant auth login`) and restart")
         except Exception as e:                                          # noqa: BLE001 - a bad profile file etc.
             found = (False, f"the Anthropic client could not start: {e}")
-    _state.update(checked=time.monotonic(), creds=found)
+    if not openrouter:
+        _state.update(checked=time.monotonic(), creds=found)
     return found
 
 
-def mark_unreachable(reason: str, seconds: float = UNREACHABLE_PAUSE) -> None:
+def mark_unreachable(reason: str, seconds: float = UNREACHABLE_PAUSE, *, model: str = DEFAULT_MODEL) -> None:
     """After a connection or authentication failure: answer offline for a while instead of failing every request."""
-    _state.update(down_until=time.monotonic() + seconds, down_reason=reason)
+    _outage[provider(model)] = (time.monotonic() + seconds, reason)
 
 
 def reset_availability() -> None:
-    _state.update(checked=0.0, creds=None, down_until=0.0, down_reason="")
+    _state.update(checked=0.0, creds=None)
+    _outage.clear()
 
 
 def spent_today(conn: sqlite3.Connection) -> float:
@@ -137,15 +152,18 @@ def status(conn: sqlite3.Connection, cfg: Optional[CopilotConfig] = None) -> Dic
     service was not unreachable in the last two minutes."""
     cfg = cfg or load(conn)
     spent = spent_today(conn)
-    online, reason = credentials()
+    active_provider = provider(cfg.model)
+    down_until, down_reason = _outage.get(active_provider, (0.0, ""))
+    online, reason = credentials(cfg.model)
     if os.environ.get("SECS_COPILOT_OFFLINE", "").strip() not in ("", "0"):
         online, reason = False, "offline mode is forced (SECS_COPILOT_OFFLINE)"
     elif online and spent >= cfg.daily_budget_usd:
         online, reason = False, f"today's budget of {cfg.daily_budget_usd:.2f} USD is used up"
-    elif online and time.monotonic() < _state["down_until"]:
-        online, reason = False, _state["down_reason"]
+    elif online and time.monotonic() < down_until:
+        online, reason = False, down_reason
     return {"online": online, "reason": reason, "model": cfg.model, "model_label": cfg.model_label,
-            "effort": cfg.effort, "vlm_enabled": cfg.vlm_enabled, "spent_today_usd": round(spent, 4),
+            "provider": active_provider, "effort": cfg.effort, "vlm_enabled": cfg.vlm_enabled,
+            "spent_today_usd": round(spent, 4),
             "daily_budget_usd": cfg.daily_budget_usd, "questions_per_hour": cfg.questions_per_hour,
             "retention_days": cfg.retention_days, "fallbacks": bool(MODELS.get(cfg.model, {}).get("fallbacks")),
             "actions_enabled": ACTIONS_ENABLED}

@@ -219,6 +219,17 @@ token 的美元价格：Opus 5.5 输入 4 / 输出 20，缓存读取 0.20，5 �
 $env:ANTHROPIC_API_KEY = "<你的密钥>"; .venv\Scripts\python -m webapp
 ```
 
+使用 OpenRouter 做文字演示时，在服务器进程环境里设置 `OPENROUTER_API_KEY`，然后在 **设置 → SECS Copilot**
+中选择 **Nemotron 3.5 Super VL (OpenRouter Free)**。如果数据库没有保存所选模型，可以在启动前设置默认型号。
+
+```powershell
+$env:SECS_COPILOT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+.venv\Scripts\python -m webapp --no-worker
+```
+
+演示用含交通汇总数据的测试库。免费接口用于文字功能，Claude 模型提供推理强度和车辆图像检查选项。
+Traffic 角色可通过交通汇总引用打开对应回放的交通分析页面。
+
 ## 9. 测试与评测
 
 **CI**（`webapp/tests/test_copilot.py`，20 个测试，不联网，不需要密钥）：用脚本化的假模型代替 Claude。覆盖：工具的

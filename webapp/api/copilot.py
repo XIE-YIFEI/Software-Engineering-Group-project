@@ -228,7 +228,7 @@ def api_vlm_decide(vlm_id: int, body: DecideIn, user: User = Depends(current_use
 @router.get("/copilot/settings", tags=["copilot"])
 def api_copilot_settings(user: User = Depends(current_user), conn: sqlite3.Connection = Depends(get_conn)):
     require(user, "admin")
-    return {**config.status(conn), "models": [{"id": k, "label": v["label"], "price_usd_per_mtok": dict(zip(
+    return {**config.status(conn), "models": [{"id": k, "label": v["label"], "provider": config.provider(k), "price_usd_per_mtok": dict(zip(
         ("input", "output", "cache_write", "cache_read"), v["price"]))} for k, v in config.MODELS.items()],
             "efforts": list(config.EFFORTS), "usage": store.usage_summary(conn)}
 
@@ -249,6 +249,8 @@ def api_put_copilot_settings(body: CopilotSettingsIn, user: User = Depends(curre
         raise ValueError(f"model must be one of {', '.join(config.MODELS)}")
     if "effort" in changes and changes["effort"] not in config.EFFORTS:
         raise ValueError(f"effort must be one of {', '.join(config.EFFORTS)}")
+    if changes.get("vlm_enabled") and config.provider(changes.get("model") or config.load(conn).model) == "openrouter":
+        raise ValueError("image checks require a Claude model")
     for k, v in changes.items():
         db.set_setting(conn, f"copilot_{k}", v)
     audit(conn, user, "copilot_settings", "settings", None, changes)

@@ -78,14 +78,16 @@ PAGES = {"/": "Overview", "/plates": "Plate search", "/alerts": "Alert centre", 
          "/admin/privacy": "Privacy & audit"}
 
 
-def context_message(conn: sqlite3.Connection, user: User, page: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def context_message(conn: sqlite3.Connection, user: User, page: Optional[Dict[str, Any]] = None,
+                    *, include_identity: bool = True) -> Dict[str, Any]:
     """Per-question facts from the system (not the user): who is asking, the clock and the open page."""
     site = db.scalar(conn, "SELECT name FROM sites WHERE id = ?", (user.site_id,)) if user.site_id else None
     page = page or {}
     where = PAGES.get(str(page.get("path") or ""), page.get("path") or "unknown")
     focus = ", ".join(f"{k.replace('_', ' ')} {page[k]}" for k in ("alert_id", "sighting_id", "run_id", "day")
                       if page.get(k) not in (None, ""))
-    lines = [f"Signed in: {user.display_name} ({user.username}), {ROLE_LABEL[user.role]}; "
+    identity = f"{user.display_name} ({user.username}), " if include_identity else ""
+    lines = [f"Signed in: {identity}{ROLE_LABEL[user.role]}; "
              f"plates {'MASKED' if user.masked else 'shown in full'} for this role" + (f"; site: {site}" if site else "") + ".",
              f"Malaysia time now: {clock.now_iso()[:16].replace('T', ' ')}. The demo footage runs on a notional clock "
              f"(its records are dated 14 Oct 2026); the CIQ congestion recordings keep their real dates (2023-2024).",

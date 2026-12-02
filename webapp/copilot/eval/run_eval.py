@@ -467,14 +467,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif args.dry_run == "null":
         make = lambda case, exp: FakeLLM(lambda m, t: [text("")])               # noqa: E731
     else:
-        ok, why = config.credentials()
-        if not ok:
-            print(f"No credentials: {why}")
-            return 2
         conn = env.conn()
         cfg = config.load(conn)
         conn.close()
         model, effort = args.model or cfg.model, args.effort or cfg.effort
+        ok, why = config.credentials(model)
+        if not ok:
+            print(f"No credentials: {why}")
+            return 2
         make = lambda case, exp: AnthropicLLM(model, effort)                     # noqa: E731
     results_path, errors_path = out / "results.jsonl", out / "errors.jsonl"
     done = set()

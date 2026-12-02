@@ -87,7 +87,7 @@ def ask(conn: sqlite3.Connection, user: User, question: str, conversation_id: Op
     yield "meta", {"conversation_id": conv_id, "model": llm.model, "notice": notice, "new": created}
 
     user_msg = {"role": "user", "content": [{"type": "text", "text": question}]}
-    ctx_msg = prompts.context_message(conn, user, page)
+    ctx_msg = prompts.context_message(conn, user, page, include_identity=config.provider(llm.model) == "anthropic")
     history = store.transcript(conn, conv_id, user)
     messages = history + [user_msg, ctx_msg]
     new: List[Dict[str, Any]] = [user_msg, ctx_msg]
