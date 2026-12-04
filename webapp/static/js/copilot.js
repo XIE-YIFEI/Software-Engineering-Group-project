@@ -41,7 +41,7 @@ const Copilot = (() => {
     for (const m of text.matchAll(INLINE)) {
       if (m.index > last) out.push(document.createTextNode(text.slice(last, m.index)));
       const t = m[0];
-      if (t.startsWith("**")) out.push(el("b", { text: t.slice(2, -2) }));
+      if (t.startsWith("**")) out.push(el("b", {}, ...inline(t.slice(2, -2), cites)));
       else if (t.startsWith("`")) out.push(el("code", { text: t.slice(1, -1) }));
       else out.push(chip(t.slice(2, -2), cites));
       last = m.index + t.length;
